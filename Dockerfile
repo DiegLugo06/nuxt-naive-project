@@ -4,17 +4,23 @@ FROM node:20-alpine AS builder
 # Set working directory
 WORKDIR /app
 
-# Copy package files
+# Set npm configuration for better Docker compatibility
+ENV NPM_CONFIG_CACHE=/tmp/.npm-cache
+ENV NPM_CONFIG_PREFER_OFFLINE=false
+ENV NPM_CONFIG_AUDIT=false
+ENV NPM_CONFIG_FUND=false
+
+# Copy package.json and install dependencies
 COPY package*.json ./
 
-# Install dependencies
-RUN npm ci --only=production=false
+# Install dependencies with proper cache configuration
+RUN npm install
 
-# Copy application files
+# Copy the rest of the project files
 COPY . .
 
-# Build the application
-RUN npm run build
+# Clear build cache and build the Nuxt 3 project
+RUN npm run build:clean || npm run build
 
 # Production stage
 FROM node:20-alpine AS production
@@ -22,30 +28,36 @@ FROM node:20-alpine AS production
 # Set working directory
 WORKDIR /app
 
-# Create non-root user for security
-RUN addgroup -g 1001 -S nodejs && \
-    adduser -S nuxt -u 1001
-
-# Copy package files
-COPY package*.json ./
+# Set npm configuration for better Docker compatibility
+ENV NPM_CONFIG_CACHE=/tmp/.npm-cache
+ENV NPM_CONFIG_PREFER_OFFLINE=false
+ENV NPM_CONFIG_AUDIT=false
+ENV NPM_CONFIG_FUND=false
 
 # Install only production dependencies
-RUN npm ci --only=production && \
-    npm cache clean --force
+COPY package*.json ./
+RUN npm ci --only=production
 
-# Copy built application from builder stage
-COPY --from=builder --chown=nuxt:nodejs /app/.output ./.output
+# Copy the built application from the previous stage
+COPY --from=builder /app/.output .output
 
-# Switch to non-root user
-USER nuxt
+# Clear any remaining cache files
+RUN rm -rf .nuxt .output/cache node_modules/.cache
 
-# Expose port (Nuxt default is 3000)
+# Expose the port Nuxt 3 runs on
 EXPOSE 3000
 
-# Set environment to production
-ENV NODE_ENV=production
-ENV NITRO_PRESET=node-server
+# Define runtime environment variables
+ARG NUXT_PUBLIC_FLASK_BACKEND_URL
+ARG NUXT_PUBLIC_FLASK_BACKEND_KEY
+ARG NUXT_PUBLIC_API_BASE_URL
+ARG NUXT_PUBLIC_API_KEY
 
-# Start the application
+ENV NUXT_PUBLIC_FLASK_BACKEND_URL=${NUXT_PUBLIC_FLASK_BACKEND_URL}
+ENV NUXT_PUBLIC_FLASK_BACKEND_KEY=${NUXT_PUBLIC_FLASK_BACKEND_KEY}
+ENV NUXT_PUBLIC_API_BASE_URL=${NUXT_PUBLIC_API_BASE_URL}
+ENV NUXT_PUBLIC_API_KEY=${NUXT_PUBLIC_API_KEY}
+
+# Start the Nuxt app in production mode
 CMD ["node", ".output/server/index.mjs"]
 
